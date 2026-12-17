@@ -210,6 +210,11 @@ Useful flags:
   The policy number, insured name, and
   claim amount(s) used are printed to the console at the start of each
   case, so you can look the submission up afterward.
+- `--policy-no TEST-POLICY-001` — force this exact policy number instead
+  of the randomly generated one (1–30 letters, numbers, hyphens, or
+  slashes). It overrides `--policy-suffix` and the amount label, and is
+  reused for every attempt of a `--submit-count` run. In the Streamlit app,
+  tick **Use a custom policy number** and enter it.
 - `--medical-amount 199.99` — override the medical claim's amount
   (`--case medical` only; default `250.00`, which is the auto-approval
   threshold — go above it if you specifically want to test the

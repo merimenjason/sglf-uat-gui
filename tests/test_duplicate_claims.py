@@ -71,6 +71,36 @@ class DuplicateClaimTests(unittest.TestCase):
                 self.assertIn("Submission 1 of 2 completed.", output.getvalue())
                 self.assertIn("Submission 2 of 2 completed.", output.getvalue())
 
+    def test_custom_policy_number_overrides_generated_one_in_every_case(self):
+        variants = [
+            ("medical", {"claim_amount": "199.99"}),
+            ("baggage", {"item_amount": "88.50"}),
+            ("flight_delay", {"flight": "SQ957"}),
+        ]
+        helpers = [
+            "goto_and_start_claim", "fill_insured_and_claimant", "fill_claim_details_common",
+            "fill_medical_related", "fill_travel_inconvenience", "fill_property_damage",
+            "go_next_from_claim_details", "upload_supporting_documents",
+            "complete_declaration_and_submit",
+        ]
+        for case, options in variants:
+            with self.subTest(case=case), contextlib.ExitStack() as stack, \
+                    tempfile.TemporaryDirectory() as directory:
+                for name in helpers:
+                    stack.enter_context(patch.object(automation, name))
+                basic = stack.enter_context(patch.object(automation, "fill_basic_details"))
+                output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                browser, _ = self.browser()
+                automation.run_claims(
+                    browser, Path(directory), case=case, submit_count=2,
+                    run_kwargs={"policy_suffix": "IGNORED", "auto_submit": True,
+                                "policy_no": "TEST/POL-001", **options},
+                )
+                self.assertEqual(basic.call_count, 2)
+                for call in basic.call_args_list:
+                    self.assertEqual(call.kwargs["policy_no"], "TEST/POL-001")
+                self.assertIn("Using policy number: TEST/POL-001 ", output.getvalue())
+
     def test_separate_runs_generate_new_identities_and_default_to_one_submission(self):
         identities = [
             automation.ClaimIdentity("Tan", "Alex", "001", "S0000001A"),
