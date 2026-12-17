@@ -196,6 +196,10 @@ def validate_suffix(value: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9-]{0,16}", value))
 
 
+def validate_policy_no(value: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9/-]{1,30}", value))
+
+
 def build_command(
     scenario: str,
     mode: str,
@@ -205,6 +209,7 @@ def build_command(
     baggage_amount: float,
     pdf_dir: Path,
     submit_count: int = 1,
+    policy_no: str | None = None,
 ) -> list[str]:
     if not 1 <= submit_count <= MAX_SUBMIT_COUNT:
         raise ValueError(f"Submission count must be between 1 and {MAX_SUBMIT_COUNT}")
@@ -221,6 +226,8 @@ def build_command(
         "--pdf-dir",
         str(pdf_dir),
     ]
+    if policy_no:
+        command.extend(["--policy-no", policy_no])
     if mode == "review":
         command.append("--no-submit")
     if submit_count > 1:
@@ -245,6 +252,7 @@ def run_automation(
     live_preview_slot,
     run_status_slot,
     submit_count: int = 1,
+    policy_no: str | None = None,
 ) -> RunResult:
     started = time.monotonic()
     logs: deque[str] = deque(maxlen=250)
@@ -305,6 +313,7 @@ def run_automation(
                 baggage_amount,
                 Path(pdf_temp),
                 submit_count=submit_count,
+                policy_no=policy_no,
             )
             environment = os.environ.copy()
             environment["PYTHONUNBUFFERED"] = "1"
@@ -560,12 +569,36 @@ with left:
                 help="Select the delayed-departure test case to submit.",
             )
 
-        suffix = st.text_input(
-            "Optional policy suffix",
-            max_chars=16,
-            placeholder="Example: QA-42",
-            help="Letters, numbers, and hyphens only. A random prefix is added automatically.",
-        ).strip()
+        use_custom_policy = st.checkbox(
+            "Use a custom policy number",
+            value=False,
+            key="use_custom_policy",
+            help="Submit with exactly this policy number instead of the randomly generated one.",
+        )
+        policy_no: str | None = None
+        policy_valid = True
+        suffix = ""
+        if use_custom_policy:
+            policy_no = st.text_input(
+                "Custom policy number",
+                max_chars=30,
+                placeholder="Example: TEST-POLICY-001",
+                key="custom_policy_no",
+                help="Used as-is, replacing the generated policy number. "
+                     "Letters, numbers, hyphens, and slashes only.",
+            ).strip()
+            policy_valid = validate_policy_no(policy_no)
+            if not policy_no:
+                st.info("Enter the policy number to use.")
+            elif not policy_valid:
+                st.error("Use only letters, numbers, hyphens, and slashes in the policy number.")
+        else:
+            suffix = st.text_input(
+                "Optional policy suffix",
+                max_chars=16,
+                placeholder="Example: QA-42",
+                help="Letters, numbers, and hyphens only. A random prefix is added automatically.",
+            ).strip()
         suffix_valid = validate_suffix(suffix)
         if not suffix_valid:
             st.error("Use only letters, numbers, and hyphens in the policy suffix.")
@@ -595,9 +628,10 @@ with left:
             confirmed = st.checkbox(
                 "I confirm this uses dummy data and the destination is Merimen UAT.",
                 value=False,
+                key="confirm_uat",
             )
 
-        run_disabled = not suffix_valid or not confirmed
+        run_disabled = not suffix_valid or not policy_valid or not confirmed
         run_clicked = st.button(
             "Prepare review" if mode == "review" else (
                 f"Submit same UAT claim {submit_count} times" if submit_count > 1 else "Submit dummy UAT claim"
@@ -623,7 +657,10 @@ with right:
         st.write(f"**Final action:** {'Stop for review' if mode == 'review' else 'Submit to UAT'}")
         if mode == "submit":
             st.write(f"**Submissions:** {f'{submit_count} identical claims' if submit_count > 1 else '1 claim'}")
-        st.write(f"**Policy suffix:** {suffix or 'None'}")
+        if policy_no:
+            st.write(f"**Policy number:** {policy_no} (custom)")
+        else:
+            st.write(f"**Policy suffix:** {suffix or 'None'}")
         st.markdown(
             '<div class="safe-note" id="safety"><strong>Safety boundary</strong><br>'
             'The automation is hard-pinned to the Merimen UAT hostname and accepts only the three packaged dummy scenarios.</div>',
@@ -681,6 +718,7 @@ if run_clicked:
         live_preview_slot=live_preview_slot,
         run_status_slot=run_status_slot,
         submit_count=submit_count,
+        policy_no=policy_no,
     )
     st.session_state["last_result"] = result
     history = st.session_state.setdefault("run_history", [])

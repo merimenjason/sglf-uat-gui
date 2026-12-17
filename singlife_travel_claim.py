@@ -17,6 +17,7 @@ require an explicit human confirmation before submitting.
 Usage:
     python singlife_travel_claim.py --case medical
     python singlife_travel_claim.py --case medical --submit-count 3
+    python singlife_travel_claim.py --case medical --policy-no TEST-POLICY-001
     python singlife_travel_claim.py --case flight_delay
     python singlife_travel_claim.py --case flight_delay --flight SQ957
     python singlife_travel_claim.py --case baggage
@@ -33,6 +34,7 @@ from __future__ import annotations
 import argparse
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -768,6 +770,11 @@ def _random_policy_prefix() -> str:
     return f"{random.randint(0, 999):03d}"
 
 
+# A user-forced policy number: no spaces or "|" so it can be echoed and
+# parsed back out of the "Using policy number:" log line.
+POLICY_NO_PATTERN = re.compile(r"[A-Za-z0-9/-]{1,30}")
+
+
 @dataclass(frozen=True)
 class ClaimIdentity:
     surname: str
@@ -794,10 +801,11 @@ def _amount_label(amount: str) -> str:
 
 
 def run_medical_case(page: Page, pdf_dir: Path, *, policy_suffix: str, auto_submit: bool,
-                      claim_amount: str = "250.00", identity: Optional[ClaimIdentity] = None) -> None:
+                      claim_amount: str = "250.00", identity: Optional[ClaimIdentity] = None,
+                      policy_no: Optional[str] = None) -> None:
     identity = identity or _random_claim_identity()
     surname, given_name = identity.surname, identity.given_name
-    policy = f"{identity.policy_prefix}MEDICAL{_amount_label(claim_amount)}{policy_suffix}"
+    policy = policy_no or f"{identity.policy_prefix}MEDICAL{_amount_label(claim_amount)}{policy_suffix}"
     print(f"Using policy number: {policy}  |  Insured: {given_name} {surname}  |  "
           f"Claim amount: S${claim_amount}")
     goto_and_start_claim(page)
@@ -864,7 +872,8 @@ FLIGHT_SCENARIOS: dict[str, dict[str, object]] = {
 
 
 def run_flight_delay_case(page: Page, pdf_dir: Path, *, policy_suffix: str, auto_submit: bool,
-                          flight: str = "AV222", identity: Optional[ClaimIdentity] = None) -> None:
+                          flight: str = "AV222", identity: Optional[ClaimIdentity] = None,
+                          policy_no: Optional[str] = None) -> None:
     try:
         scenario = FLIGHT_SCENARIOS[flight]
     except KeyError:
@@ -874,7 +883,7 @@ def run_flight_delay_case(page: Page, pdf_dir: Path, *, policy_suffix: str, auto
 
     identity = identity or _random_claim_identity()
     surname, given_name = identity.surname, identity.given_name
-    policy = f"{identity.policy_prefix}{flight}DELAY{policy_suffix}"
+    policy = policy_no or f"{identity.policy_prefix}{flight}DELAY{policy_suffix}"
     print(f"Using policy number: {policy}  |  Insured: {given_name} {surname}  |  Flight: {flight}")
     goto_and_start_claim(page)
     fill_basic_details(
@@ -919,11 +928,12 @@ def run_flight_delay_case(page: Page, pdf_dir: Path, *, policy_suffix: str, auto
 
 
 def run_baggage_case(page: Page, pdf_dir: Path, *, policy_suffix: str, auto_submit: bool,
-                      item_amount: str = "75.00", identity: Optional[ClaimIdentity] = None) -> None:
+                      item_amount: str = "75.00", identity: Optional[ClaimIdentity] = None,
+                      policy_no: Optional[str] = None) -> None:
     identity = identity or _random_claim_identity()
     surname, given_name = identity.surname, identity.given_name
     total_label = _amount_label(str(float(item_amount) * 2))
-    policy = f"{identity.policy_prefix}BAGGAGE{total_label}{policy_suffix}"
+    policy = policy_no or f"{identity.policy_prefix}BAGGAGE{total_label}{policy_suffix}"
     print(f"Using policy number: {policy}  |  Insured: {given_name} {surname}  |  "
           f"Item claim amount: S${item_amount} each")
     goto_and_start_claim(page)
@@ -1037,6 +1047,7 @@ def main() -> int:
     parser.add_argument("--no-submit", action="store_true", help="Fill the whole form but stop before clicking Confirm")
     parser.add_argument("--submit-count", type=int, default=1, metavar="N", help=f"Submit the exact same dummy claim N times (1-{MAX_SUBMIT_COUNT}; default 1), reusing its policy, passport, and all claim details")
     parser.add_argument("--policy-suffix", default="", help="Suffix appended to the dummy policy number, e.g. to make repeat runs distinguishable")
+    parser.add_argument("--policy-no", default=None, help="Force this exact policy number instead of the randomly generated one (overrides --policy-suffix)")
     parser.add_argument("--pdf-dir", default=None, help="Directory to write dummy upload PDFs into (default: a temp dir)")
     parser.add_argument("--medical-amount", default="250.00", help="Override the medical claim amount (--case medical only; default 250.00)")
     parser.add_argument("--baggage-item-amount", default="75.00", help="Override the per-item claim amount for both baggage items (--case baggage only; default 75.00)")
@@ -1045,6 +1056,10 @@ def main() -> int:
         parser.error(f"--submit-count must be between 1 and {MAX_SUBMIT_COUNT}")
     if args.submit_count > 1 and args.no_submit:
         parser.error("--submit-count greater than 1 cannot be combined with --no-submit")
+    if args.policy_no is not None:
+        args.policy_no = args.policy_no.strip()
+        if not POLICY_NO_PATTERN.fullmatch(args.policy_no):
+            parser.error("--policy-no must be 1-30 letters, numbers, hyphens, or slashes")
 
     if "clientportaluat.merimen.com" not in BASE_URL:
         print("Refusing to run: BASE_URL is not the UAT host.", file=sys.stderr)
@@ -1064,6 +1079,8 @@ def main() -> int:
         browser = p.chromium.launch(**launch_options)
         try:
             run_kwargs = {"policy_suffix": args.policy_suffix, "auto_submit": not args.no_submit}
+            if args.policy_no:
+                run_kwargs["policy_no"] = args.policy_no
             if args.case == "medical":
                 run_kwargs["claim_amount"] = args.medical_amount
             elif args.case == "flight_delay":
